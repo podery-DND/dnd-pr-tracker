@@ -19,7 +19,29 @@
   // ---------------------------------------------------------------
   // Paroles de Monseigneur Dropset (tirées de la série + quelques nouvelles)
   // ---------------------------------------------------------------
+  // Les grandes citations de Monseigneur
+  const GRANDES = [
+    'Le cardio est interdit, les cuissards brûlent, pis quiconque prononce “zone 2” devra s’expliquer devant le banc.',
+    'Le vendredi, le Seigneur se reposa. Il avait fait jambes le jeudi.',
+    'À l’heure du JUICE O’Clock, même ceux qui ne croient en rien se mettent à shaker.',
+    'Le seul vélo que je bénis, c’est celui que le concierge pousse vers la sortie.',
+    'Y’en a qui voient la lumière au bout du tunnel. Moi, j’ai fermé les yeux en me relevant d’un squat pis j’ai vu des étoiles. J’ai pris ça pour un oui.',
+    'Si t’as le souffle pour m’expliquer que t’avais encore deux reps, on va les faire tout de suite.',
+    'Le bon spotter a les mains proches et l’ego loin.',
+    'Le spotter qui dit “c’était tout toi” après avoir fait un rowing mérite la moitié de ton PR.',
+    'Si ta barre rebondit sur ton chest, demande au banc s’il veut compter la rep. Il a participé autant que toi.',
+    'Les plaques de chaque bord doivent être égales. J’ai déjà vu un miracle. C’était pas ça.',
+    'Si tu prends toute la place devant le rack pour curler, je vais te donner le goût de prier debout.',
+    'Range tes plaques. Le prochain fidèle a déjà ses propres péchés à soulever.',
+    'Le ciel pardonne. La gravité tient ses dossiers à jour.',
+    'À la Chapelle, même le silence fait du bruit quand deux plaques de 45 se touchent.',
+    'Le banc peut être partagé. Le gars qui pose sa serviette dessus avant de partir jaser au rack sera partagé lui aussi.',
+    'Quand la dernière rep monte au ralenti, tu découvres combien de sacres peuvent rentrer dans un seul souffle.',
+    'T’as manqué ton PR vendredi? Reviens lundi. Le banc a la mémoire courte, pis le groupe Messenger va finir par se trouver une autre victime.',
+    'Y’a des jours où le plus lourd dans le gym, c’est la porte d’entrée. Ouvre-la pareil.',
+  ];
   const SERMONS = [
+    ...GRANDES,
     'Au nom du Bench, du Squat et du Deadlift… Amen!',
     'Les vélos restent dehors. Eux, je m’en occupe.',
     'Les retailles d’ammoniaque, mes frères.',
@@ -42,7 +64,20 @@
     'Un sniff d’ammoniaque pour célébrer, mes frères!',
   ];
   const pick = arr => arr[Math.floor(Math.random() * arr.length)];
-  const daily = arr => { const d = new Date(); return arr[(d.getFullYear() * 400 + d.getMonth() * 31 + d.getDate()) % arr.length]; };
+  // Sac mélangé : aucune citation ne revient avant que toutes aient été dites (conservé entre les ouvertures)
+  const BAG_KEY = 'dnd.sermonBag';
+  function nextSermon() {
+    let st; try { st = JSON.parse(localStorage.getItem(BAG_KEY)); } catch (e) {}
+    if (!st || !Array.isArray(st.bag) || st.n !== SERMONS.length || !st.bag.length) {
+      const bag = SERMONS.map((_, i) => i);
+      for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+      if (st && bag[bag.length - 1] === st.last && bag.length > 1) [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
+      st = { bag, n: SERMONS.length, last: st && st.last };
+    }
+    const i = st.bag.pop(); st.last = i;
+    try { localStorage.setItem(BAG_KEY, JSON.stringify(st)); } catch (e) {}
+    return SERMONS[i];
+  }
 
   // ---------------------------------------------------------------
   // Trame sonore
@@ -57,7 +92,7 @@
   // Réglages (localStorage)
   // ---------------------------------------------------------------
   const SETTINGS_KEY = 'dnd.settings';
-  const settings = Object.assign({ name: '', unit: 'lbs', customExercises: [], musicAuto: true, sfx: true, track: 0 }, safeParse(localStorage.getItem(SETTINGS_KEY)));
+  const settings = Object.assign({ name: '', unit: 'lbs', customExercises: [], musicAuto: true, sfx: true, track: 0, dropset: true }, safeParse(localStorage.getItem(SETTINGS_KEY)));
   function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {} }
   function safeParse(s) { try { return JSON.parse(s) || {}; } catch (e) { return {}; } }
 
@@ -128,7 +163,18 @@
     if (rec.inputUnit === settings.unit) return fmtNum(rec.inputWeight);
     return fmtNum(fromKg(rec.weightKg, settings.unit));
   }
-  function e1rmKg(rec) { return rec.reps <= 1 ? rec.weightKg : rec.weightKg * (1 + rec.reps / 30); } // Epley
+  // Charte de charge NSCA (Baechle & Earle) : % du 1RM selon le nombre maximal de reps
+  const NSCA = [[1, 100], [2, 95], [3, 93], [4, 90], [5, 87], [6, 85], [7, 83], [8, 80], [9, 77], [10, 75], [12, 70], [15, 65]];
+  function pctOf(reps) {
+    if (reps <= 1) return 1;
+    for (let i = 0; i < NSCA.length; i++) {
+      const [r, p] = NSCA[i];
+      if (reps === r) return p / 100;
+      if (reps < r) { const [r0, p0] = NSCA[i - 1]; return (p0 + (p - p0) * (reps - r0) / (r - r0)) / 100; } // interpolation (11, 13, 14)
+    }
+    return 0.65 * (1 + 15 / 30) / (1 + reps / 30); // au-delà de 15 : prolongement Epley raccordé à 65 %
+  }
+  function e1rmKg(rec) { return rec.weightKg / pctOf(rec.reps); }
   function fmtDate(iso, long) {
     const [y, m, d] = iso.split('-').map(Number);
     return new Date(y, m - 1, d).toLocaleDateString('fr-CA', long ? { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' } : { day: 'numeric', month: 'short', year: 'numeric' });
@@ -316,6 +362,7 @@
     [/^#\/edit\/(.+)$/, m => renderForm(m[1]), 'add'],
     [/^#\/history$/, renderHistory, 'history'],
     [/^#\/music$/, renderMusic, 'music'],
+    [/^#\/charte$/, renderCharte, 'charte'],
     [/^#\/ex\/(.+)$/, m => renderExercise(decodeURIComponent(m[1])), 'home'],
     [/^#\/rec\/(.+)$/, m => renderRecord(m[1]), 'history'],
     [/^#\/settings$/, renderSettings, 'settings'],
@@ -333,6 +380,28 @@
   }
   $('#backBtn').addEventListener('click', () => history.length > 1 ? history.back() : (location.hash = '#/'));
 
+  // Monseigneur Dropset intervient : bulle au-dessus de la barre d'onglets
+  let cameoEl = null, cameoTimer = null;
+  function hideCameo() {
+    clearTimeout(cameoTimer);
+    if (!cameoEl) return;
+    const el = cameoEl; cameoEl = null;
+    el.classList.add('out'); setTimeout(() => el.remove(), 250);
+  }
+  function cameo(text = nextSermon()) {
+    if (!settings.dropset) return;
+    hideCameo();
+    const el = document.createElement('div');
+    el.className = 'cameo'; el.setAttribute('role', 'status');
+    el.innerHTML = sermonHTML(text, 'Monseigneur Dropset');
+    el.addEventListener('click', hideCameo);
+    document.body.appendChild(el);
+    cameoEl = el;
+    cameoTimer = setTimeout(hideCameo, Math.min(11000, 3500 + text.length * 45)); // temps de lecture
+  }
+
+  const MENUS = ['#/', '#/history', '#/add', '#/charte', '#/music', '#/settings'];
+  let lastMenu = null;
   async function router() {
     releaseUrls();
     closeSheet();
@@ -341,10 +410,28 @@
     const h = location.hash || '#/';
     for (const [re, fn, tab] of routes) {
       const m = h.match(re);
-      if (m) { window.scrollTo(0, 0); await fn(m, tab); return; }
+      if (m) {
+        window.scrollTo(0, 0);
+        await fn(m, tab);
+        const menu = MENUS.find(k => h === k || h.startsWith(k + '?')) || (h === '#' ? '#/' : null);
+        if (menu && menu !== lastMenu) {
+          if (menu !== '#/') cameo();   // l'accueil a déjà sa propre citation
+          else hideCameo();
+          lastMenu = menu;
+        } else if (!menu) hideCameo();
+        return;
+      }
     }
     location.hash = '#/';
   }
+  // Retour dans l'app après une pause : nouvelle citation (iOS garde souvent l'app en mémoire)
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 60000 && settings.name) {
+      if ((location.hash || '#/') === '#/' || location.hash === '#') router(); else cameo();
+    }
+  });
   window.addEventListener('hashchange', router);
 
   function segBind(el, onPick) {
@@ -420,6 +507,30 @@
         </a>`;
     }));
 
+    // RAW Total : meilleur single (1 rep) de chaque lift; sinon 1RM estimé (marqué)
+    const inUnit = r => r.inputUnit === settings.unit ? r.inputWeight : fromKg(r.weightKg, settings.unit);
+    const parts = BIG3.map(ex => {
+      const list = groups[ex] || [];
+      const singles = list.filter(r => r.reps === 1);
+      if (singles.length) { const r = heaviest(singles); return { ex, v: inUnit(r), est: false }; }
+      if (list.length) { const r = list.reduce((m, x) => e1rmKg(x) > e1rmKg(m) ? x : m, list[0]); return { ex, v: fromKg(e1rmKg(r), settings.unit), est: true }; }
+      return { ex, v: null, est: false };
+    });
+    const have = parts.filter(p => p.v !== null);
+    const anyEst = have.some(p => p.est);
+    const total = have.reduce((s, p) => s + p.v, 0);
+    const SHORT = { 'Bench Press': 'Bench', 'Squat': 'Squat', 'Deadlift': 'Deadlift' };
+    const totalCard = have.length ? `
+      <div class="total-card">
+        <div class="total-head"><span class="total-label">RAW Total</span>${have.length === 3 && !anyEst ? SEAL : ''}</div>
+        <div class="total-value">${have.length === 3 ? '' : '<span class="partial">partiel</span>'}${fmtNum(total)}<span class="unit">${unitLabel()}</span></div>
+        <div class="total-parts">${parts.map(p => `
+          <div class="tp" data-ex="${esc(p.ex)}"><b>${p.v === null ? '—' : fmtNum(p.v)}${p.est ? '<sup>*</sup>' : ''}</b><span>${SHORT[p.ex]}</span></div>`).join('')}
+        </div>
+        ${anyEst ? '<div class="total-note">* 1RM estimé : aucun single inscrit pour ce lift</div>' : ''}
+        ${have.length < 3 ? `<div class="total-note">Manque : ${parts.filter(p => p.v === null).map(p => SHORT[p.ex]).join(', ')}</div>` : ''}
+      </div>` : '';
+
     const others = Object.keys(bestByEx).filter(ex => !BIG3.includes(ex)).sort((a, b) => a.localeCompare(b, 'fr'));
     const otherRows = others.map(ex => {
       const r = bestByEx[ex];
@@ -432,8 +543,9 @@
 
     view.innerHTML = `
       <div class="hello"><h1>Salut, <span>${esc(settings.name)}</span>!</h1></div>
-      ${sermonHTML(daily(SERMONS))}
+      ${sermonHTML(nextSermon())}
       <div class="section-title">Le Big 3</div>
+      ${totalCard}
       <div class="big3">${cards.join('')}</div>
       ${others.length ? `<div class="section-title">Autres épreuves</div><div class="list">${otherRows}</div>` : ''}
       ${recs.length === 0 ? `<div class="spacer"></div><div class="empty"><h3>Tu l’entends?</h3>Le fer t’appelle. Appuie sur <b>+</b> pour sceller ton premier PR.</div>` : ''}
@@ -765,7 +877,7 @@
         <rect x="0" y="0" width="${W}" height="${H}" fill="transparent"/>
       </svg>
       <div class="chart-tip" id="tip" hidden></div>
-      <div class="chart-caption">Formule d’Epley · meilleure série de chaque séance</div>`;
+      <div class="chart-caption">Charte NSCA · meilleure série de chaque séance</div>`;
 
     const svg = $('svg', host), tip = $('#tip', host), cx = $('#cx', host);
     function show(clientX) {
@@ -822,6 +934,97 @@
         try { await navigator.share({ files: [file], text }); } catch (e) {}
       } else downloadBlob(blob, file.name);
     });
+  }
+
+  // ---------------------------------------------------------------
+  // Vue : charte de force (% du 1RM selon les reps)
+  // ---------------------------------------------------------------
+  const charteState = { ex: 'Bench Press', manual: null, round: true };
+  async function renderCharte(_, tab) {
+    setChrome({ title: 'Charte de force', tab });
+    const all = await Store.all();
+    const plate = settings.unit === 'kg' ? 2.5 : 5;
+    const inUnit = r => r.inputUnit === settings.unit ? r.inputWeight : fromKg(r.weightKg, settings.unit);
+    const SHORT = { 'Bench Press': 'Bench', 'Squat': 'Squat', 'Deadlift': 'Deadlift' };
+
+    // 1RM de référence : meilleur single, sinon meilleur 1RM estimé
+    function reference(ex) {
+      const list = all.filter(r => r.exercise === ex);
+      if (!list.length) return null;
+      const singles = list.filter(r => r.reps === 1);
+      if (singles.length) { const r = heaviest(singles); return { v: inUnit(r), src: `Meilleur single : ${fmtNum(inUnit(r))} ${unitLabel()} · ${fmtDate(r.date)}` }; }
+      const r = list.reduce((m, x) => e1rmKg(x) > e1rmKg(m) ? x : m, list[0]);
+      return { v: fromKg(e1rmKg(r), settings.unit), src: `1RM estimé à partir de ${displayWeight(r)} × ${r.reps} · ${fmtDate(r.date)}` };
+    }
+
+    view.innerHTML = `
+      <div class="seg seg-ex" id="cEx">
+        ${BIG3.map(ex => `<button type="button" data-u="${esc(ex)}" class="${charteState.ex === ex ? 'on' : ''}">${SHORT[ex]}</button>`).join('')}
+        <button type="button" data-u="manual" class="${charteState.ex === 'manual' ? 'on' : ''}">Manuel</button>
+      </div>
+      <div class="spacer" style="height:14px"></div>
+      <label class="label" for="c1rm">1RM de référence</label>
+      <div class="big-input-wrap">
+        <input class="input big-input" id="c1rm" type="number" inputmode="decimal" min="0" step="any" placeholder="0">
+        <span class="suffix">${unitLabel()}</span>
+      </div>
+      <p class="muted" id="cSrc" style="margin:6px 2px 0"></p>
+      <div style="height:12px"></div>
+      <label class="switch-row"><span>Arrondir aux plaques (${fmtNum(plate)} ${unitLabel()})</span><span class="switch"><input type="checkbox" id="cRound" ${charteState.round ? 'checked' : ''}><i></i></span></label>
+
+      <div class="section-title">Reps max · % du 1RM</div>
+      <div class="list charte" id="cTable"></div>
+
+      <div class="spacer"></div>
+      <div class="note charte-note"><b>Source :</b> charte de charge de la NSCA (Baechle &amp; Earle, <i>Essentials of Strength Training and Conditioning</i>). 15 reps = 65 % provient de la version de cette table publiée dans le manuel.<br><br><b>Fiabilité :</b> ce sont des moyennes. L’écart réel varie selon la personne, le niveau d’entraînement et l’exercice : au deadlift, on fait souvent moins de reps à un même pourcentage qu’au bench. La charte est la plus juste à 5 reps et moins; au-delà de 10 reps, prends-la comme un ordre de grandeur.
+      </div>`;
+
+    const input = $('#c1rm'), src = $('#cSrc');
+    function fill() {
+      if (charteState.ex === 'manual') {
+        if (charteState.manual) input.value = +charteState.manual.toFixed(1);
+        src.textContent = 'Entre un 1RM, réel ou visé.';
+        return;
+      }
+      const ref = reference(charteState.ex);
+      if (ref) { input.value = +ref.v.toFixed(1); src.textContent = ref.src; }
+      else { input.value = ''; src.textContent = `Aucune entrée au ${charteState.ex}. Entre un 1RM à la main.`; }
+    }
+    function draw() {
+      const one = parseFloat(String(input.value).replace(',', '.'));
+      const ex = charteState.ex === 'manual' ? null : charteState.ex;
+      const mine = ex ? all.filter(r => r.exercise === ex) : [];
+      const rows = NSCA.map(([reps, p]) => {
+        let load = one > 0 ? one * p / 100 : null;
+        if (load !== null && charteState.round) load = Math.round(load / plate) * plate;
+        const best = heaviest(mine.filter(r => r.reps === reps));
+        const bv = best ? inUnit(best) : null;
+        const hit = bv !== null && load !== null && bv >= load - 1e-6;
+        return `
+          <div class="row crow ${reps === 1 ? 'one' : ''}">
+            <div class="c-reps"><b>${reps}</b><span>${reps === 1 ? 'rep' : 'reps'}</span></div>
+            <div class="c-pct">${p} %</div>
+            <div class="c-load">${load === null ? '—' : `${fmtNum(load)}<span class="u">${unitLabel()}</span>`}</div>
+            <div class="c-mine ${hit ? 'hit' : ''}">${bv === null ? '' : `${hit ? SEAL : ''}<small>Toi</small>${fmtNum(bv)}`}</div>
+          </div>`;
+      }).join('');
+      $('#cTable').innerHTML = `
+        <div class="row crow head"><div class="c-reps">Reps</div><div class="c-pct">% 1RM</div><div class="c-load">Charge</div><div class="c-mine">${ex ? 'Ton record' : ''}</div></div>${rows}`;
+    }
+
+    segBind($('#cEx'), u => { charteState.ex = u; fill(); draw(); });
+    input.addEventListener('input', () => {
+      const v = parseFloat(String(input.value).replace(',', '.'));
+      if (charteState.ex !== 'manual') {
+        charteState.ex = 'manual';
+        view.querySelectorAll('#cEx button').forEach(b => b.classList.toggle('on', b.dataset.u === 'manual'));
+        src.textContent = 'Entre un 1RM, réel ou visé.';
+      }
+      charteState.manual = v > 0 ? v : null;
+      draw();
+    });
+    $('#cRound').addEventListener('change', e => { charteState.round = e.target.checked; draw(); });
+    fill(); draw();
   }
 
   // ---------------------------------------------------------------
@@ -901,6 +1104,9 @@
       <div style="height:10px"></div>
       <label class="switch-row"><span>« CLANG! » quand un PR est scellé</span><span class="switch"><input type="checkbox" id="sSfx" ${settings.sfx ? 'checked' : ''}><i></i></span></label>
 
+      <div style="height:10px"></div>
+      <label class="switch-row"><span>Monseigneur Dropset parle à chaque menu</span><span class="switch"><input type="checkbox" id="sDrop" ${settings.dropset ? 'checked' : ''}><i></i></span></label>
+
       <div class="section-title">Sauvegarde</div>
       <p class="muted">${n} entrée${n > 1 ? 's' : ''} sur ce téléphone. Les données restent sur l’appareil : exporte une copie de temps en temps pour ne rien perdre.</p>
       <button class="btn btn-ghost" id="expBtn">Exporter (photos incluses)</button>
@@ -909,11 +1115,12 @@
       <div class="section-title">Zone dangereuse</div>
       <button class="btn btn-danger" id="wipeBtn">Effacer toutes les données</button>
       <div class="spacer"></div>
-      <div class="about"><img src="assets/seal.webp" alt=""><p class="muted">Dumb n’ Dumbbell · PR Tracker v2.0<br>Sniff. Lift. Dominate.</p></div>`;
+      <div class="about"><img src="assets/seal.webp" alt=""><p class="muted">Dumb n’ Dumbbell · PR Tracker v2.3<br>Sniff. Lift. Dominate.</p></div>`;
 
     $('#sName').addEventListener('change', e => { const v = e.target.value.trim(); if (v) { settings.name = v; saveSettings(); toast('Nom mis à jour'); } });
     segBind($('#sUnit'), u => { settings.unit = u; saveSettings(); toast(`Unité : ${u}`); });
     $('#sAuto').addEventListener('change', e => { settings.musicAuto = e.target.checked; saveSettings(); });
+    $('#sDrop').addEventListener('change', e => { settings.dropset = e.target.checked; saveSettings(); if (settings.dropset) cameo(); else hideCameo(); });
     $('#sSfx').addEventListener('change', e => { settings.sfx = e.target.checked; saveSettings(); if (settings.sfx) clang(); });
     $('#expBtn').addEventListener('click', exportData);
     $('#impIn').addEventListener('change', importData);

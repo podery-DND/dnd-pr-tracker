@@ -1,6 +1,6 @@
 // Cache de l'application pour usage hors ligne (au gym sans réseau).
 // Incrémenter VERSION à chaque mise à jour des fichiers.
-const VERSION = 'dnd-pr-v2.0.0';
+const VERSION = 'dnd-pr-v2.3.0';
 const ASSETS = [
   './', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'fonts/bangers.woff2', 'fonts/anton.woff2',
