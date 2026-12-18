@@ -92,7 +92,8 @@
   // Réglages (localStorage)
   // ---------------------------------------------------------------
   const SETTINGS_KEY = 'dnd.settings';
-  const settings = Object.assign({ name: '', unit: 'lbs', customExercises: [], musicAuto: true, sfx: true, track: 0, dropset: true }, safeParse(localStorage.getItem(SETTINGS_KEY)));
+  const settings = Object.assign({ name: '', unit: 'lbs', customExercises: [], musicAuto: true, sfx: true, track: 0, dropset: true, bodyKg: null, heightCm: null, heightUnit: null }, safeParse(localStorage.getItem(SETTINGS_KEY)));
+  const EXTRA_KEYS = ['dnd.plan', 'dnd.supps', 'dnd.badges', 'dnd.punish'];   // données des modules, incluses dans la sauvegarde
   function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {} }
   function safeParse(s) { try { return JSON.parse(s) || {}; } catch (e) { return {}; } }
 
@@ -175,6 +176,55 @@
     return 0.65 * (1 + 15 / 30) / (1 + reps / 30); // au-delà de 15 : prolongement Epley raccordé à 65 %
   }
   function e1rmKg(rec) { return rec.weightKg / pctOf(rec.reps); }
+
+  // Poids corporel et ratio : le poids du disciple est figé dans chaque PR au moment de l'inscrire
+  function bodyKgFor(rec) { return (rec && rec.bodyKg) || settings.bodyKg || null; }
+  function ratioOf(rec, kg) { const b = bodyKgFor(rec); return b ? (kg ?? rec.weightKg) / b : null; }
+  const fmtRatio = x => x == null || !isFinite(x) ? '—' : x.toFixed(2).replace('.', ',') + '×';
+  const heightUnit = () => settings.heightUnit || (settings.unit === 'kg' ? 'cm' : 'ftin');
+  function fmtHeight(cm) {
+    if (!cm) return '—';
+    if (heightUnit() === 'cm') return Math.round(cm) + ' cm';
+    const inch = Math.round(cm / 2.54); return Math.floor(inch / 12) + ' pi ' + (inch % 12) + ' po';
+  }
+  // Champs du profil (poids, grandeur), réutilisés au premier lancement et dans les réglages
+  function profileFieldsHTML() {
+    const bw = settings.bodyKg ? +fromKg(settings.bodyKg, settings.unit).toFixed(1) : '';
+    const hu = heightUnit(), cm = settings.heightCm;
+    const inch = cm ? Math.round(cm / 2.54) : null;
+    return `
+      <div class="field">
+        <label class="label" for="pfBody">Ton poids</label>
+        <div class="big-input-wrap"><input class="input big-input" id="pfBody" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="${bw}"><span class="suffix" id="pfBodyU">${unitLabel()}</span></div>
+      </div>
+      <div class="field">
+        <span class="label">Ta grandeur</span>
+        <div class="seg" id="pfHU" style="margin-bottom:10px">
+          <button type="button" data-u="ftin" class="${hu === 'ftin' ? 'on' : ''}">PI / PO</button>
+          <button type="button" data-u="cm" class="${hu === 'cm' ? 'on' : ''}">CM</button>
+        </div>
+        <div class="row2" id="pfFtin" ${hu === 'cm' ? 'hidden' : ''}>
+          <div class="big-input-wrap"><input class="input big-input" id="pfFt" type="number" inputmode="numeric" min="3" max="8" placeholder="5" value="${inch ? Math.floor(inch / 12) : ''}"><span class="suffix">pi</span></div>
+          <div class="big-input-wrap"><input class="input big-input" id="pfIn" type="number" inputmode="numeric" min="0" max="11" placeholder="10" value="${inch ? inch % 12 : ''}"><span class="suffix">po</span></div>
+        </div>
+        <div class="big-input-wrap" id="pfCmWrap" ${hu === 'cm' ? '' : 'hidden'}><input class="input big-input" id="pfCm" type="number" inputmode="numeric" min="100" max="250" placeholder="178" value="${cm ? Math.round(cm) : ''}"><span class="suffix">cm</span></div>
+      </div>`;
+  }
+  function bindProfileFields() {
+    segBind($('#pfHU'), u => { settings.heightUnit = u; $('#pfFtin').hidden = u === 'cm'; $('#pfCmWrap').hidden = u !== 'cm'; });
+  }
+  // Lit les champs; renvoie un message d'erreur ou null après avoir enregistré
+  function readProfileFields() {
+    const bw = parseFloat(String($('#pfBody').value).replace(',', '.'));
+    if (!(bw > 20)) return 'Inscris ton poids';
+    let cm;
+    if (heightUnit() === 'cm') cm = parseFloat($('#pfCm').value);
+    else { const ft = parseInt($('#pfFt').value, 10) || 0, inch = parseInt($('#pfIn').value, 10) || 0; cm = (ft * 12 + inch) * 2.54; }
+    if (!(cm > 100 && cm < 260)) return 'Inscris ta grandeur';
+    settings.bodyKg = toKg(bw, settings.unit); settings.heightCm = cm; settings.heightUnit = heightUnit();
+    saveSettings();
+    return null;
+  }
   function fmtDate(iso, long) {
     const [y, m, d] = iso.split('-').map(Number);
     return new Date(y, m - 1, d).toLocaleDateString('fr-CA', long ? { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' } : { day: 'numeric', month: 'short', year: 'numeric' });
@@ -319,7 +369,7 @@
 
   const musicBtn = $('#musicBtn');
   Music.on(() => musicBtn.classList.toggle('playing', Music.playing));
-  musicBtn.addEventListener('click', () => Music.toggle());
+  musicBtn.addEventListener('click', () => { if ((location.hash || '#/') === '#/music') Music.toggle(); else location.hash = '#/music'; });
 
   // Démarrage automatique : iOS exige un premier toucher
   if (settings.musicAuto) {
@@ -367,6 +417,9 @@
     [/^#\/rec\/(.+)$/, m => renderRecord(m[1]), 'history'],
     [/^#\/settings$/, renderSettings, 'settings'],
   ];
+  // Points d'ancrage des modules (semaine.js, badges.js, supplements.js)
+  const hooks = { home: [], settings: [], afterSave: [], startup: [], resume: [] };
+  async function runHooks(name, ...args) { const out = []; for (const fn of hooks[name]) { try { out.push(await fn(...args)); } catch (e) { console.error('hook', name, e); } } return out; }
 
   let unsubView = null;
   function setChrome({ title = '', back = false, tab = null, tabbar = true, logo = false }) {
@@ -400,13 +453,14 @@
     cameoTimer = setTimeout(hideCameo, Math.min(11000, 3500 + text.length * 45)); // temps de lecture
   }
 
-  const MENUS = ['#/', '#/history', '#/add', '#/charte', '#/music', '#/settings'];
+  const MENUS = ['#/', '#/history', '#/add', '#/charte', '#/music', '#/settings', '#/semaine', '#/supps', '#/badges'];
   let lastMenu = null;
   async function router() {
     releaseUrls();
     closeSheet();
     if (unsubView) { unsubView(); unsubView = null; }
     if (!settings.name) return renderOnboarding();
+    if (!settings.bodyKg || !settings.heightCm) return renderProfileGate();
     const h = location.hash || '#/';
     for (const [re, fn, tab] of routes) {
       const m = h.match(re);
@@ -429,7 +483,10 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
     if (hiddenAt && Date.now() - hiddenAt > 60000 && settings.name) {
-      if ((location.hash || '#/') === '#/' || location.hash === '#') router(); else cameo();
+      runHooks('resume').then(r => {
+        if (r.some(Boolean)) return;   // un module (punition, fantômes) a déjà pris la parole
+        if ((location.hash || '#/') === '#/' || location.hash === '#') router(); else cameo();
+      });
     }
   });
   window.addEventListener('hashchange', router);
@@ -465,18 +522,35 @@
               <button type="button" data-u="kg" class="${settings.unit === 'kg' ? 'on' : ''}">KG</button>
             </div>
           </div>
+          <div id="obProfile">${profileFieldsHTML()}</div>
           <div class="spacer"></div>
           <button class="btn btn-red" type="submit">Répondre à l’appel</button>
         </form>
       </div>`;
-    segBind($('#obUnit'), u => { settings.unit = u; });
+    segBind($('#obUnit'), u => { settings.unit = u; if (!settings.heightUnit) settings.heightUnit = null; $('#obProfile').innerHTML = profileFieldsHTML(); bindProfileFields(); });
+    bindProfileFields();
     $('#obForm').addEventListener('submit', e => {
       e.preventDefault();
       const n = $('#obName').value.trim();
-      if (!n) return;
+      if (!n) return toast('Inscris ton nom');
+      const err = readProfileFields();
+      if (err) return toast(err);
       settings.name = n; saveSettings();
       location.hash = '#/'; router();
     });
+  }
+
+  // Disciple déjà inscrit sans poids ni grandeur (version précédente) : on les demande une fois
+  function renderProfileGate() {
+    setChrome({ tabbar: false });
+    view.innerHTML = `
+      <div class="onboard">
+        ${sermonHTML('Avant de soulever, disciple : ton poids et ta grandeur. Le ratio ne ment jamais.')}
+        <div class="spacer"></div>
+        <form id="pgForm">${profileFieldsHTML()}<div class="spacer"></div><button class="btn btn-red" type="submit">Enregistrer</button></form>
+      </div>`;
+    bindProfileFields();
+    $('#pgForm').addEventListener('submit', e => { e.preventDefault(); const err = readProfileFields(); if (err) return toast(err); router(); });
   }
 
   // ---------------------------------------------------------------
@@ -504,6 +578,7 @@
           <div class="lift-name">${esc(ex)}</div>
           <div class="lift-value">${displayWeight(r)}<span class="unit">${unitLabel()}</span></div>
           <div class="lift-meta"><strong>× ${r.reps}</strong><br>${fmtDate(r.date)}</div>
+          <div class="lift-ratio"><b>${fmtRatio(ratioOf(r))}</b> ton poids</div>
         </a>`;
     }));
 
@@ -527,6 +602,7 @@
         <div class="total-parts">${parts.map(p => `
           <div class="tp" data-ex="${esc(p.ex)}"><b>${p.v === null ? '—' : fmtNum(p.v)}${p.est ? '<sup>*</sup>' : ''}</b><span>${SHORT[p.ex]}</span></div>`).join('')}
         </div>
+        ${settings.bodyKg && have.length === 3 ? `<div class="total-ratio"><b>${fmtRatio(toKg(total, settings.unit) / settings.bodyKg)}</b> ton poids de corps (${fmtNum(fromKg(settings.bodyKg, settings.unit))} ${unitLabel()})</div>` : ''}
         ${anyEst ? '<div class="total-note">* 1RM estimé : aucun single inscrit pour ce lift</div>' : ''}
         ${have.length < 3 ? `<div class="total-note">Manque : ${parts.filter(p => p.v === null).map(p => SHORT[p.ex]).join(', ')}</div>` : ''}
       </div>` : '';
@@ -537,19 +613,25 @@
       return `
         <a class="row" href="#/ex/${encodeURIComponent(ex)}">
           <div class="row-main"><div class="row-title">${esc(ex)}</div><div class="row-sub">${fmtDate(r.date)}</div></div>
-          <div class="row-right">${displayWeight(r)}<span class="u">${unitLabel()}</span><small>× ${r.reps}</small></div>
+          <div class="row-right">${displayWeight(r)}<span class="u">${unitLabel()}</span><small>× ${r.reps} · ${fmtRatio(ratioOf(r))}</small></div>
         </a>`;
     }).join('');
 
+    const extra = (await runHooks('home', { recs })).filter(Boolean);
     view.innerHTML = `
       <div class="hello"><h1>Salut, <span>${esc(settings.name)}</span>!</h1></div>
       ${sermonHTML(nextSermon())}
+      ${extra.filter(x => x.where === 'top').map(x => x.html).join('')}
       <div class="section-title">Le Big 3</div>
       ${totalCard}
       <div class="big3">${cards.join('')}</div>
       ${others.length ? `<div class="section-title">Autres épreuves</div><div class="list">${otherRows}</div>` : ''}
       ${recs.length === 0 ? `<div class="spacer"></div><div class="empty"><h3>Tu l’entends?</h3>Le fer t’appelle. Appuie sur <b>+</b> pour sceller ton premier PR.</div>` : ''}
+      ${extra.filter(x => x.where !== 'top').map(x => x.html).join('')}
+      <div class="spacer"></div>
+      <a class="btn btn-ghost" href="#/history">Historique complet</a>
     `;
+    extra.forEach(x => x.bind && x.bind(view));
   }
 
   // ---------------------------------------------------------------
@@ -694,6 +776,7 @@
         inputWeight: weight, inputUnit: settings.unit, weightKg: toKg(weight, settings.unit),
         note: $('#nIn').value.trim(),
       });
+      if (!existing || !rec.bodyKg) rec.bodyKg = settings.bodyKg || null;   // poids du disciple ce jour-là
       delete rec._isPR;
 
       if (state.newPhoto) {
@@ -709,6 +792,7 @@
       const isPR = beats(rec, prevState);
       if (!existing && isPR) await celebrate(rec, before.length === 0);
       else toast(existing ? 'Modifié' : 'Enregistré');
+      await runHooks('afterSave', rec, isPR);
       location.hash = existing ? `#/rec/${rec.id}` : `#/ex/${encodeURIComponent(rec.exercise)}`;
     });
   }
@@ -834,7 +918,7 @@
       <div class="spacer"></div>
       <div class="stat-grid">
         <div class="stat"><b>${fmtNum(fromKg(e1rmKg(bestE), settings.unit))}</b><span>1RM estimé</span></div>
-        <div class="stat"><b>${recs.length}</b><span>Entrées</span></div>
+        <div class="stat"><b>${fmtRatio(ratioOf(best))}</b><span>Ratio poids</span></div>
         <div class="stat"><b>${gainKg > 0 ? '+' : ''}${fmtNum(fromKg(gainKg, settings.unit))}</b><span>Depuis le début</span></div>
       </div>
       ${recs.length >= 2 ? `<div class="section-title">Progression · 1RM estimé</div><div class="chart-card" id="chart"></div>` : ''}
@@ -911,6 +995,7 @@
       ${u ? `<img class="hero-photo" src="${u}" alt="Photo souvenir">` : ''}
       <div class="kicker">${fmtDate(r.date, true)}${r._isPR ? SEAL : ''}</div>
       <div class="detail-big">${displayWeight(r)}<span class="unit"> ${unitLabel()} × ${r.reps}</span></div>
+      <div class="muted">Ratio : <b style="color:var(--yellow)">${fmtRatio(ratioOf(r))}</b> ton poids${r.bodyKg ? ` (${fmtNum(fromKg(r.bodyKg, settings.unit))} ${unitLabel()} ce jour-là)` : ''}</div>
       <div class="muted">1RM estimé : ${fmtNum(fromKg(e1rmKg(r), settings.unit))} ${unitLabel()}${r.inputUnit !== settings.unit ? ` · saisi ${fmtNum(r.inputWeight)} ${r.inputUnit}` : ''}</div>
       ${r.note ? `<div class="spacer"></div><div class="note">${esc(r.note)}</div>` : ''}
       <div class="spacer"></div>
@@ -1099,7 +1184,15 @@
         <p class="muted">Les entrées existantes sont converties à l’affichage. La valeur saisie d’origine est conservée.</p>
       </div>
 
+      <div class="section-title">Profil</div>
+      <form id="sProfile">${profileFieldsHTML()}<button class="btn btn-ghost btn-sm" type="submit">Enregistrer le profil</button></form>
+      <p class="muted">Ton poids sert au ratio de chaque PR. Les PR déjà inscrits gardent le poids que tu avais ce jour-là.</p>
+
+      ${(await runHooks('settings')).filter(Boolean).map(x => x.html).join('')}
+
       <div class="section-title">Son</div>
+      <a class="btn btn-ghost btn-sm" href="#/music">Ouvrir la trame sonore</a>
+      <div style="height:10px"></div>
       <label class="switch-row"><span>Lancer la trame sonore à l’ouverture</span><span class="switch"><input type="checkbox" id="sAuto" ${settings.musicAuto ? 'checked' : ''}><i></i></span></label>
       <div style="height:10px"></div>
       <label class="switch-row"><span>« CLANG! » quand un PR est scellé</span><span class="switch"><input type="checkbox" id="sSfx" ${settings.sfx ? 'checked' : ''}><i></i></span></label>
@@ -1115,19 +1208,24 @@
       <div class="section-title">Zone dangereuse</div>
       <button class="btn btn-danger" id="wipeBtn">Effacer toutes les données</button>
       <div class="spacer"></div>
-      <div class="about"><img src="assets/seal.webp" alt=""><p class="muted">Dumb n’ Dumbbell · PR Tracker v2.3<br>Sniff. Lift. Dominate.</p></div>`;
+      <div class="about"><img src="assets/seal.webp" alt=""><p class="muted">Dumb n’ Dumbbell · PR Tracker v3.0<br>Sniff. Lift. Dominate.</p></div>`;
 
     $('#sName').addEventListener('change', e => { const v = e.target.value.trim(); if (v) { settings.name = v; saveSettings(); toast('Nom mis à jour'); } });
-    segBind($('#sUnit'), u => { settings.unit = u; saveSettings(); toast(`Unité : ${u}`); });
+    segBind($('#sUnit'), u => { settings.unit = u; saveSettings(); toast(`Unité : ${u}`); renderSettings(null, tab); });
+    bindProfileFields();
+    $('#sProfile').addEventListener('submit', e => { e.preventDefault(); const err = readProfileFields(); toast(err || 'Profil enregistré'); });
+    runHooks('settings').then(list => list.filter(Boolean).forEach(x => x.bind && x.bind(view)));
     $('#sAuto').addEventListener('change', e => { settings.musicAuto = e.target.checked; saveSettings(); });
     $('#sDrop').addEventListener('change', e => { settings.dropset = e.target.checked; saveSettings(); if (settings.dropset) cameo(); else hideCameo(); });
     $('#sSfx').addEventListener('change', e => { settings.sfx = e.target.checked; saveSettings(); if (settings.sfx) clang(); });
     $('#expBtn').addEventListener('click', exportData);
     $('#impIn').addEventListener('change', importData);
     $('#wipeBtn').addEventListener('click', async () => {
-      if (!confirm('Effacer tous les PR et toutes les photos? Exporte une sauvegarde avant si tu veux les garder.')) return;
+      if (!confirm('Effacer tous les PR, les photos, le plan, les badges et les suppléments? Exporte une sauvegarde avant si tu veux les garder.')) return;
       await Store.clear();
+      EXTRA_KEYS.forEach(k => localStorage.removeItem(k));
       toast('Données effacées');
+      setTimeout(() => location.reload(), 600);
       renderSettings(null, tab);
     });
   }
@@ -1144,7 +1242,8 @@
   async function exportData() {
     const records = await Store.all();
     const photos = await Promise.all((await Store.allPhotos()).map(async p => ({ id: p.id, data: await blobToDataURL(p.blob) })));
-    const payload = { app: 'dnd-pr-tracker', version: 1, exportedAt: new Date().toISOString(), settings, records, photos };
+    const extra = {}; EXTRA_KEYS.forEach(k => { const v = localStorage.getItem(k); if (v) extra[k] = v; });
+    const payload = { app: 'dnd-pr-tracker', version: 2, exportedAt: new Date().toISOString(), settings, records, photos, extra };
     const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
     const name = `DnD-PR-sauvegarde-${todayISO()}.json`;
     const file = new File([blob], name, { type: 'application/json' });
@@ -1167,6 +1266,9 @@
         settings.customExercises = [...new Set([...settings.customExercises, ...data.settings.customExercises])];
         saveSettings();
       }
+      if (data.settings) ['bodyKg', 'heightCm', 'heightUnit', 'gym'].forEach(k => { if (data.settings[k] != null && settings[k] == null) settings[k] = data.settings[k]; });
+      saveSettings();
+      if (data.extra) Object.entries(data.extra).forEach(([k, v]) => { if (EXTRA_KEYS.includes(k)) localStorage.setItem(k, v); });
       toast('Import terminé');
       router();
     } catch (err) {
@@ -1180,5 +1282,15 @@
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
   }
-  router();
+
+  // Les modules reçoivent les outils du noyau
+  const api = {
+    settings, saveSettings, safeParse, $, esc, view, uid, toast, setChrome, router, routes, hooks, runHooks, segBind,
+    sermonHTML, nextSermon, cameo, hideCameo, clang, pick, Store, annotate, heaviest, e1rmKg, beats, bump,
+    toKg, fromKg, fmtNum, fmtRatio, ratioOf, bodyKgFor, unitLabel, displayWeight, fmtDate, todayISO, BIG3, SEAL,
+    closeSheet, downloadBlob, Music,
+  };
+  window.DND = api;
+  (window.DND_EXT || []).forEach(fn => { try { fn(api); } catch (e) { console.error('module', e); } });
+  router().then(() => runHooks('startup'));
 })();

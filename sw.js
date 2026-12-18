@@ -1,8 +1,8 @@
 // Cache de l'application pour usage hors ligne (au gym sans réseau).
 // Incrémenter VERSION à chaque mise à jour des fichiers.
-const VERSION = 'dnd-pr-v2.3.0';
+const VERSION = 'dnd-pr-v3.0.0';
 const ASSETS = [
-  './', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
+  './', 'index.html', 'styles.css', 'app.js', 'semaine.js', 'badges.js', 'supplements.js', 'manifest.webmanifest', 'assets/ghost.webp',
   'fonts/bangers.woff2', 'fonts/anton.woff2',
   'assets/logo.webp', 'assets/seal.webp', 'assets/seal-line.png', 'assets/dropset.webp',
   'assets/cover-theme.webp', 'assets/cover-appel.webp',
